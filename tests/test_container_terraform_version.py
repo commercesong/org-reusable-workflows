@@ -29,6 +29,16 @@ def without_public_ecr_auth(config):
     return compatible
 
 
+def without_cache_lock(config):
+    compatible = copy.deepcopy(config)
+    compatible.pop('cache-mode', None)
+    for job in ['build-and-push-dev', 'build-and-push-prod']:
+        for step in compatible['jobs'][job]['steps']:
+            if step.get('name') == 'Set up QEMU':
+                step['with'].pop('cache-image', None)
+    return compatible
+
+
 def terraform_step(config, job):
     return next(step for step in config['jobs'][job]['steps'] if step['name'] == 'Setup Terraform')
 
@@ -48,7 +58,7 @@ class ContainerTerraformVersionTests(unittest.TestCase):
                              "${{ inputs.terraform_version || '" + legacy + "' }}")
 
     def test_every_other_workflow_setting_matches_pre_extension_baseline(self):
-        compatible = without_public_ecr_auth(CONFIG)
+        compatible = without_cache_lock(without_public_ecr_auth(CONFIG))
         del compatible[True]['workflow_call']['inputs']['terraform_version']
         for job in ['build-and-push-dev', 'build-and-push-prod', 'deploy-dev', 'deploy-prod']:
             terraform_step(compatible, job)['with']['terraform_version'] = terraform_step(BASELINE, job)['with']['terraform_version']
@@ -80,7 +90,16 @@ class ContainerPublicEcrAuthenticationTests(unittest.TestCase):
             self.assertLess(names.index(step['name']), names.index('Build Docker image'))
 
     def test_omitted_input_preserves_every_existing_workflow_setting(self):
-        self.assertEqual(without_public_ecr_auth(CONFIG), AUTH_BASELINE)
+        self.assertEqual(without_cache_lock(without_public_ecr_auth(CONFIG)), AUTH_BASELINE)
+
+
+class ContainerCacheLockTests(unittest.TestCase):
+    def test_no_job_that_can_sign_in_to_aws_may_use_an_actions_cache(self):
+        # A cache written by a job that runs package code would unpack its files beside the sign-in.
+        self.assertEqual(CONFIG['permissions']['id-token'], 'write')
+        self.assertEqual(CONFIG.get('cache-mode'), 'none')
+        for job, config in CONFIG['jobs'].items():
+            self.assertNotIn('cache-mode', config, job)
 
 
 if __name__ == '__main__':

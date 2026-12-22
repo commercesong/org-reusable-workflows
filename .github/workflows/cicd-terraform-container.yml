@@ -113,6 +113,12 @@ permissions:
   packages: read
   id-token: write  # Required for OIDC authentication
 
+# Every job here can sign in to AWS, so none may use a GitHub Actions cache. Any job in the
+# calling repository can write one, including jobs that run npm or pip packages, and restoring
+# it would unpack their files where the AWS sign-in is. docker/setup-qemu-action would
+# otherwise restore its image from the cache.
+cache-mode: none
+
 # Queue the whole build/test/deploy sequence so applies cannot interleave.
 # The bucket is derived from an account-ID secret, which is unavailable in
 # concurrency expressions. Conservatively serialize both lanes for the same
@@ -204,6 +210,7 @@ jobs:
         uses: docker/setup-qemu-action@v3
         with:
           platforms: linux/amd64,linux/arm64
+          cache-image: false # `cache-mode` above refuses it; false avoids a warning on every run
 
       # Buildx is needed for multi-architecture builds
       - name: Set up Docker Buildx
@@ -560,6 +567,7 @@ jobs:
         uses: docker/setup-qemu-action@v3
         with:
           platforms: linux/amd64,linux/arm64
+          cache-image: false # `cache-mode` above refuses it; false avoids a warning on every run
 
       # Buildx is needed for multi-architecture builds
       - name: Set up Docker Buildx

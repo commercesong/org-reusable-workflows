@@ -256,7 +256,7 @@ jobs:
 - `terraform_version`: Version of Terraform to use (defaults to "1.8.3")
 - `enable_plan_comment`: Whether to comment Terraform plans on PRs (defaults to true)
 - `auto_apply_dev`: Whether to auto-apply to dev environment (defaults to true)
-- `build_command`: Optional shell command run before Terraform in every plan and apply job (defaults to empty, meaning no build step). Use it when Terraform packages application code — for example an `archive_file` zipping a Lambda whose `node_modules` must exist first: `npm ci --omit=dev`.
+- `build_command`: Optional shell command run before Terraform in every plan and apply job (defaults to empty, meaning no build step). Use it when Terraform packages application code — for example an `archive_file` zipping a Lambda whose `node_modules` must exist first: `npm ci --omit=dev --ignore-scripts --allow-git=none`. The command runs in a job that can sign in to AWS, so it must not run package code; those two npm options stop packages from running any during the install.
 - `build_working_directory`: Directory `build_command` runs in, relative to the repo root (defaults to ".")
 - `build_node_version`: Node.js version to set up before `build_command` (defaults to empty, meaning no Node.js setup)
 
@@ -269,7 +269,7 @@ jobs:
       commit_hash: ${{ github.sha }}
       ref: ${{ github.ref }}
       terraform_path: "terraform"
-      build_command: "npm ci --omit=dev"
+      build_command: "npm ci --omit=dev --ignore-scripts --allow-git=none"
       build_working_directory: "src"
       build_node_version: "24"
 ```
@@ -520,6 +520,8 @@ The following GitHub **owners** — organizations or personal accounts — are *
 
 This is the current snapshot — the expectation is that more owners will be added over time as new ventures spin up under the same shared CommerceSong AWS infrastructure, and as small personal projects come online under maintainer accounts. GitHub's OIDC `sub` claim treats orgs and user accounts identically (`repo:<owner>/<repo>:ref:...`), so personal accounts work via the same trust policy. The canonical source of truth for the AWS-side trust is the `github_orgs` default in
 [`commercesong/infrastructure/terraform-modules/github-oidc/variables.tf`](https://github.com/commercesong/infrastructure/blob/main/terraform-modules/github-oidc/variables.tf) (link 404s for non-members) — when adding a new owner, update that variable and re-apply the github-oidc terraform.
+
+In prod, the role also accepts only runs on `main` or `master`, and only from listed workflow files. The deploy workflows in this repo are listed, so a repo that deploys only through them needs nothing more. A workflow that signs in to the prod role itself must be added to `prod_deploy_workflows` in the same file; until then AWS refuses it with `Not authorized to perform sts:AssumeRoleWithWebIdentity`.
 
 While this repo is public, no GitHub-side access list is needed — the OIDC trust policy is the only gate. If the repo ever goes private again, the GitHub-side "Accessible from" setting would also need to include each owner (see GitHub Configuration above).
 
