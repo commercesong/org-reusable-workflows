@@ -796,4 +796,11 @@ For example, two merges to the same service's develop branch start deployments A
 
 `cancel-in-progress: false` protects the running run from this concurrency group. `queue: max` retains up to 100 waiting runs instead of replacing a waiting deployment. Existing caller concurrency settings still apply and can separately cancel runs. Runs are ordered by when they reach the group, which can differ from commit order; this does not guarantee the newest commit deploys last.
 
-Every container-workflow `terraform apply` waits up to ten minutes for a state lock. That also covers competing applies outside this queue, such as manual deployments. Concurrency groups are scoped to the calling repository; they do not coordinate separate repositories that happen to target the same state. Callers pinned to a commit or tag only receive this change when their reference is updated.
+Every container-workflow `terraform apply` waits up to ten minutes for a state lock. Manual container deployments share the same queue as automatic deployments for their state key and environment lane. Concurrency groups are scoped to the calling repository; they do not coordinate separate repositories that happen to target the same state. Callers pinned to a commit or tag only receive this change when their reference is updated.
+
+
+## ECR deployment verification
+
+The verification step reads the applied Terraform state to identify Lambda, ECS and Batch workloads. It checks live Lambda and running ECS digests, scheduled task references and the latest active Batch revision. A mismatch fails the job after apply and leaves the active tag unchanged. Check for a rebuilt commit tag and compare the running workload with ECR before retrying. The deployment role needs read access to the managed workloads and ECR manifest read and write access.
+
+For a dev policy state migration, pass `dev_ecr_policy_target` with the root Terraform address, for example `aws_ecr_lifecycle_policy.service`. This adds only that policy to dev repository setup. The default is empty.

@@ -1,0 +1,12 @@
+name: Verify and mark the deployed ECR image
+description: Check live AWS targets before moving the active tag.
+inputs:
+  directory:
+    description: Initialized Terraform working directory
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      working-directory: ${{ inputs.directory }}
+      run: python3 "$GITHUB_ACTION_PATH/activate.py"

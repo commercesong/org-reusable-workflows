@@ -29,6 +29,35 @@ def without_public_ecr_auth(config):
     return compatible
 
 
+ECR_BASELINE = yaml.safe_load(subprocess.check_output(
+    ['git', 'show', f'8839cdff4a86abd7c1ca9a5b76c2dcb5e64f60a0:{WORKFLOW}'], cwd=REPO, text=True))
+
+
+class ImagePromotionTests(unittest.TestCase):
+    def test_only_expected_ecr_steps_and_optional_input_change(self):
+        compatible = copy.deepcopy(CONFIG)
+        option = compatible[True]['workflow_call']['inputs'].pop('dev_ecr_policy_target')
+        self.assertEqual((option['type'], option['required'], option['default']), ('string', False, ''))
+        steps = compatible['jobs']['build-and-push-dev']['steps']
+        index = next(i for i, step in enumerate(steps) if step['name'] == 'Ensure ECR repo has been created')
+        original = ECR_BASELINE['jobs']['build-and-push-dev']['steps'][index]
+        step = steps[index]
+        self.assertEqual(step.pop('env'), {'POLICY_TARGET': '${{ inputs.dev_ecr_policy_target }}'})
+        start = step['run'].index('# Terraform rejects')
+        end = step['run'].index('echo "Found the following ECR resources')
+        self.assertIn('targets+=" -target=$POLICY_TARGET"', step['run'][start:end])
+        step['run'] = step['run'][:start] + step['run'][end:]
+        self.assertEqual(step, original)
+        for job in ['deploy-dev', 'deploy-prod']:
+            steps = compatible['jobs'][job]['steps']
+            self.assertIs(terraform_step(compatible, job)['with'].pop('terraform_wrapper'), False)
+            self.assertRegex(steps[-1]['uses'], r'^commercesong/org-reusable-workflows/\.github/actions/activate-image@[0-9a-f]{40}$')
+            self.assertEqual(steps[-1]['with'], {'directory': '${{ inputs.microservice_path }}/terraform'})
+            self.assertNotIn('if', steps[-1])
+            steps[-1] = ECR_BASELINE['jobs'][job]['steps'][-1]
+        self.assertEqual(compatible, ECR_BASELINE)
+
+
 def without_cache_lock(config):
     compatible = copy.deepcopy(config)
     compatible.pop('cache-mode', None)
@@ -58,7 +87,7 @@ class ContainerTerraformVersionTests(unittest.TestCase):
                              "${{ inputs.terraform_version || '" + legacy + "' }}")
 
     def test_every_other_workflow_setting_matches_pre_extension_baseline(self):
-        compatible = without_cache_lock(without_public_ecr_auth(CONFIG))
+        compatible = without_cache_lock(without_public_ecr_auth(ECR_BASELINE))
         del compatible[True]['workflow_call']['inputs']['terraform_version']
         for job in ['build-and-push-dev', 'build-and-push-prod', 'deploy-dev', 'deploy-prod']:
             terraform_step(compatible, job)['with']['terraform_version'] = terraform_step(BASELINE, job)['with']['terraform_version']
@@ -90,7 +119,7 @@ class ContainerPublicEcrAuthenticationTests(unittest.TestCase):
             self.assertLess(names.index(step['name']), names.index('Build Docker image'))
 
     def test_omitted_input_preserves_every_existing_workflow_setting(self):
-        self.assertEqual(without_cache_lock(without_public_ecr_auth(CONFIG)), AUTH_BASELINE)
+        self.assertEqual(without_cache_lock(without_public_ecr_auth(ECR_BASELINE)), AUTH_BASELINE)
 
 
 class ContainerCacheLockTests(unittest.TestCase):
