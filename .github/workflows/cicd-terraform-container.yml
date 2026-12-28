@@ -3,6 +3,11 @@ name: CI/CD Terraform Container Workflow
 on:
   workflow_call:
     inputs:
+      dev_ecr_policy_target:
+        description: 'Optional ECR lifecycle policy address to include when migrating Terraform state in dev'
+        type: string
+        required: false
+        default: ''
       image_name:
         description: 'Docker image name'
         required: true
@@ -160,6 +165,8 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Ensure ECR repo has been created
+        env:
+          POLICY_TARGET: ${{ inputs.dev_ecr_policy_target }}
         run: |
           cd ${{ inputs.microservice_path }}/terraform
           terraform init -backend-config="bucket=terraform-state-${{ env.AWS_ACCOUNT_ID }}" \
@@ -171,6 +178,14 @@ jobs:
           echo "Finding ECR resources..."
           targets=$(grep -r -E 'resource "aws_ecr_repository" "[^"]+"' . | awk '{gsub(/"/, "", $2); gsub(/"/, "", $3); print "-target="$2 "." $3}' | tr '\n' ' ')
           
+          # Terraform rejects a targeted plan that excludes a pending resource move.
+          if [[ -n "$POLICY_TARGET" ]]; then
+            if [[ ! "$POLICY_TARGET" =~ ^aws_ecr_lifecycle_policy[.][a-zA-Z_][a-zA-Z0-9_-]*$ ]]; then
+              echo "::error::Expected a root aws_ecr_lifecycle_policy resource address"
+              exit 1
+            fi
+            targets+=" -target=$POLICY_TARGET"
+          fi
           echo "Found the following ECR resources to pre-apply:"
           echo "$targets"
           
@@ -468,6 +483,7 @@ jobs:
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v1
         with:
+          terraform_wrapper: false
           terraform_version: ${{ inputs.terraform_version || '1.0.0' }}
 
       - name: Set up AWS credentials
@@ -490,20 +506,10 @@ jobs:
               -backend-config="dynamodb_table=terraform-state-locks-${{ env.AWS_ACCOUNT_ID }}"
           terraform apply -auto-approve -lock-timeout=10m -var="image_tag=${{ env.COMMIT_HASH }}" -var-file="env-${{ env.AWS_ENV }}.tfvars"
   
-      - name: Tag image as active after successful deployment
-        if: ${{ success() }}
-        run: |
-          export REPOSITORY_URI=${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.IMAGE_NAME }}
-          export IMAGE_TAG=${{ env.COMMIT_HASH }}
-          
-          # Pull the image by tag
-          docker pull $REPOSITORY_URI:$IMAGE_TAG
-          
-          # Tag the image with 'active'
-          docker tag $REPOSITORY_URI:$IMAGE_TAG $REPOSITORY_URI:active
-          
-          # Push the 'active' tag to ECR
-          docker push $REPOSITORY_URI:active
+      - name: Verify deployment and mark the deployed image active
+        uses: commercesong/org-reusable-workflows/.github/actions/activate-image@dceddb0abc688198d7810a249f6a2ae6f84938fa
+        with:
+          directory: ${{ inputs.microservice_path }}/terraform
 
   build-and-push-prod:
     runs-on: ubuntu-latest
@@ -646,6 +652,7 @@ jobs:
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v1
         with:
+          terraform_wrapper: false
           terraform_version: ${{ inputs.terraform_version || '1.0.0' }}
 
       - name: Set up AWS credentials
@@ -668,17 +675,7 @@ jobs:
               -backend-config="dynamodb_table=terraform-state-locks-${{ env.AWS_ACCOUNT_ID }}"
           terraform apply -auto-approve -lock-timeout=10m -var="image_tag=${{ env.COMMIT_HASH }}" -var-file="env-${{ env.AWS_ENV }}.tfvars"
   
-      - name: Tag image as active after successful deployment
-        if: ${{ success() }}
-        run: |
-          export REPOSITORY_URI=${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.IMAGE_NAME }}
-          export IMAGE_TAG=${{ env.COMMIT_HASH }}
-          
-          # Pull the image by tag
-          docker pull $REPOSITORY_URI:$IMAGE_TAG
-          
-          # Tag the image with 'active'
-          docker tag $REPOSITORY_URI:$IMAGE_TAG $REPOSITORY_URI:active
-          
-          # Push the 'active' tag to ECR
-          docker push $REPOSITORY_URI:active
+      - name: Verify deployment and mark the deployed image active
+        uses: commercesong/org-reusable-workflows/.github/actions/activate-image@dceddb0abc688198d7810a249f6a2ae6f84938fa
+        with:
+          directory: ${{ inputs.microservice_path }}/terraform

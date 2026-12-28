@@ -36,6 +36,11 @@ permissions:
   contents: read
   id-token: write  # Required for OIDC authentication
 
+concurrency:
+  group: cicd-terraform-container-${{ inputs.tf_backend_config_key }}
+  cancel-in-progress: false
+  queue: max
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -66,6 +71,7 @@ jobs:
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v1
         with:
+          terraform_wrapper: false
           terraform_version: 1.8.3
 
       - name: Set up AWS credentials
@@ -103,56 +109,10 @@ jobs:
               -backend-config="dynamodb_table=terraform-state-locks-${{ env.AWS_ACCOUNT_ID }}"
           terraform apply -auto-approve -var="image_tag=${{ inputs.commit_hash }}" -var-file="env-${{ env.AWS_ENV }}.tfvars"
   
-      - name: Tag image as active after successful deployment
-        if: ${{ success() }}
+      - name: Verify deployment and mark the deployed image active
+        uses: commercesong/org-reusable-workflows/.github/actions/activate-image@dceddb0abc688198d7810a249f6a2ae6f84938fa
+        with:
+          directory: terraform
         env:
-          REPOSITORY_URI: ${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.IMAGE_NAME }}
           COMMIT_HASH: ${{ inputs.commit_hash }}
-        run: |
-          # Define tags
-          DEPLOYED_TAG="deployedon-$(date +%Y%m%d%H%M%S)"
-          USER_TAG="deployedby-$(git log -1 --pretty=format:'%an' | tr ' ' '-')"
-
-          # Debug output
-          echo "REPOSITORY_URI: $REPOSITORY_URI"
-          echo "Commit hash: $COMMIT_HASH"
-          echo "Deployed tag: $DEPLOYED_TAG"
-          echo "User tag: $USER_TAG"
-
-          # Pull the specific image by commit hash
-          echo "Pulling the image with commit hash..."
-          docker pull $REPOSITORY_URI:$COMMIT_HASH
-
-          # Check if the pulled image exists locally
-          echo "Checking if image exists locally..."
-          IMAGE_ID=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep "$REPOSITORY_URI:$COMMIT_HASH" || true)
-          if [ -n "$IMAGE_ID" ]; then
-            echo "Image with commit hash found locally: $IMAGE_ID"
-          else
-            echo "Error: Image with commit hash not explicitly found in docker images list."
-          fi
-
-          # Check for valid tag format
-          echo "Checking tag formats..."
-          if [[ ! "$DEPLOYED_TAG" =~ ^[a-zA-Z0-9._-]+$ ]]; then
-            echo "Error: Invalid deployed tag format: $DEPLOYED_TAG"
-            exit 1
-          fi
-
-          if [[ ! "$USER_TAG" =~ ^[a-zA-Z0-9._-]+$ ]]; then
-            echo "Error: Invalid user tag format: $USER_TAG"
-            exit 1
-          fi
-
-          # Tag the image
-          echo "Tagging image..."
-          docker tag $REPOSITORY_URI:$COMMIT_HASH $REPOSITORY_URI:$DEPLOYED_TAG
-          docker tag $REPOSITORY_URI:$COMMIT_HASH $REPOSITORY_URI:$USER_TAG
-          docker tag $REPOSITORY_URI:$COMMIT_HASH $REPOSITORY_URI:active
-
-          # Push tags to ECR
-          echo "Pushing tags to ECR..."
-          docker push $REPOSITORY_URI:$DEPLOYED_TAG
-          docker push $REPOSITORY_URI:$USER_TAG
-          docker push $REPOSITORY_URI:active
-
+          MANUAL_DEPLOY: "true"
